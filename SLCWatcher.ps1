@@ -244,7 +244,7 @@ function Read-Config {
     # --------------------------------------------------------- config.json --
     $fromFile = $null
     if (-not $IgnoreFile -and (Test-Path $script:ConfigPath)) {
-        $fromFile = Get-Content $script:ConfigPath -Raw | ConvertFrom-Json
+        $fromFile = Get-Content $script:ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($fromFile) {
             foreach ($p in $fromFile.PSObject.Properties) {
                 if ($c.ContainsKey($p.Name) -and $null -ne $p.Value -and "$($p.Value)" -ne '') {
