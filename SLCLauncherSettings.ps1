@@ -75,7 +75,7 @@ function ConvertTo-Bool {
 $config = $null
 if (Test-Path $configPath) {
     try {
-        $config = Get-Content $configPath -Raw | ConvertFrom-Json
+        $config = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
     } catch {
         Show-Message ("config.json could not be read, so these options start from the defaults. " +
                       "Saving will replace it.`n`n$_") 'Warning'
