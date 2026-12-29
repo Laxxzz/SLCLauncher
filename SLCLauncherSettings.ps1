@@ -458,7 +458,6 @@ $page.Controls.Add($body)
 # between them; only the selected tab's panel is shown. Updates, below them,
 # is the same whichever tab is open.
 $tips = New-Object System.Windows.Forms.ToolTip
-$tips.AutoPopDelay = 20000      # time to read the longer ones; the default is 5 s
 
 $versionsHost = New-Stack
 $body.Controls.Add($versionsHost)
@@ -660,9 +659,6 @@ function New-VersionPanel {
         $state.KeepBoxes[$b.Key] = $keep
         $tray = New-TrayCheck $box ($trayApps -contains $b.Key) $b.Label
         $tray.Anchor = 'None'                # centred in its column, under the heading
-        if ($b.Key -eq 'LaunchCurseForge') {
-            $tips.SetToolTip($tray, 'For Curseforge''s open to tray option to function properly you must have the setting "When I close Curseforge" to be set to "Hide Curseforge" instead of "Exit Curseforge"')
-        }
         $list.Controls.Add($tray, 2, $i)
         $state.TrayBoxes[$b.Key] = $tray
     }
