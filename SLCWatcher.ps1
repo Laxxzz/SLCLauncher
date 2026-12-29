@@ -194,7 +194,7 @@ function Get-VersionSettings {
     # version with nothing on, so installing it starts nothing unasked.
     param($FromFile, [string]$Key)
 
-    $v = @{ CustomApps = @(); QuitWithWow = $false; TrayApps = @() }
+    $v = @{ CustomApps = @(); QuitWithWow = $false; TrayApps = @(); KeepOpenApps = @() }
     foreach ($k in $script:BuiltInKeys) { $v[$k] = ($Key -eq 'Retail') }
 
     $source = $null
@@ -293,7 +293,11 @@ function Read-Config {
         # The built-in apps this version starts in the tray, by their Launch key.
         $v.TrayApps = @(@($v.TrayApps) | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
 
-        # Your own programs: { "Name": ..., "Path": ..., "Enabled": ..., "InTray": ... }. An
+        # The built-in apps quit-with-wow leaves running, the same way.
+        $v.KeepOpenApps = @(@($v.KeepOpenApps) | Where-Object { $_ } | ForEach-Object { "$_".Trim() })
+
+        # Your own programs: { "Name": ..., "Path": ..., "Enabled": ..., "InTray": ...,
+        # "KeepOpen": ... }. An
         # entry with no path is meaningless and one switched off is simply left
         # out, so everything downstream sees only the programs it should start.
         $custom = @()
@@ -303,7 +307,8 @@ function Read-Config {
             $path = "$($a.Path)".Trim()
             $name = "$($a.Name)".Trim()
             if (-not $name) { $name = [System.IO.Path]::GetFileNameWithoutExtension($path) }
-            $custom += @{ Name = $name; Path = $path; InTray = (ConvertTo-Bool $a.InTray) }
+            $custom += @{ Name = $name; Path = $path; InTray = (ConvertTo-Bool $a.InTray)
+                          KeepOpen = (ConvertTo-Bool $a.KeepOpen) }
         }
         $v.CustomApps = $custom
     }
@@ -1028,6 +1033,30 @@ function Stop-Companions {
     }
 }
 
+function Get-CompanionsToClose {
+    # Quit-with-wow's share when a version's game has exited: what it starts,
+    # less anything a version still running starts too, and anything it keeps
+    # open. Kept apps are matched by executable as well as by key, since
+    # closing goes by executable name: a program of your own can be the same
+    # one as a built-in app, and either box keeps it.
+    param([string]$Version, [string[]]$StillRunning)
+
+    $used = @{}
+    foreach ($other in $StillRunning) {
+        foreach ($app in (Get-VersionCompanions $other)) { $used[$app.Key] = $true }
+    }
+    $mine = @(Get-VersionCompanions $Version)
+    $keep = Get-VersionKeepOpenKeys $Version
+    $kept = @{}
+    foreach ($app in $mine) {
+        if ($keep.ContainsKey($app.Key) -and $app.Pattern) { $kept[$app.Pattern] = $true }
+    }
+    $mine | Where-Object {
+        -not $used.ContainsKey($_.Key) -and -not $keep.ContainsKey($_.Key) -and
+        -not ($_.Pattern -and $kept.ContainsKey($_.Pattern))
+    }
+}
+
 function Invoke-CompanionLaunch {
     # Shared by the startup catch-up and the poll loop. Immediate skips the
     # delay: at startup the game has already been up for a while, so there is
@@ -1101,6 +1130,19 @@ function Get-VersionTrayKeys {
     return $keys
 }
 
+function Get-VersionKeepOpenKeys {
+    # The companion keys a version leaves running when its game exits.
+    param([string]$Version)
+    $keys = @{}
+    $v = $cfg.Versions[$Version]
+    if (-not $v) { return $keys }
+    foreach ($k in @($v.KeepOpenApps)) { $keys[$k] = $true }
+    foreach ($a in $v.CustomApps) {
+        if ($a.KeepOpen) { $keys['custom:' + $a.Path.ToLowerInvariant()] = $true }
+    }
+    return $keys
+}
+
 function Write-Settings {
     if (@($script:Companions).Count -eq 0) {
         Write-Log 'apps      : none chosen - pick some in SLCLauncher'
@@ -1123,6 +1165,11 @@ function Write-Settings {
         $tray  = Get-VersionTrayKeys $key
         $trayN = @(Get-VersionCompanions $key | Where-Object { $tray.ContainsKey($_.Key) } | ForEach-Object { $_.Name })
         if ($trayN.Count) { Write-Log ("{0,-10}  in the tray: {1}" -f '', ($trayN -join ', ')) }
+        $keep  = Get-VersionKeepOpenKeys $key
+        $keepN = @(Get-VersionCompanions $key | Where-Object { $keep.ContainsKey($_.Key) } | ForEach-Object { $_.Name })
+        if ($cfg.Versions[$key].QuitWithWow -and $keepN.Count) {
+            Write-Log ("{0,-10}  kept open: {1}" -f '', ($keepN -join ', '))
+        }
     }
     Write-Log "watching  : $($cfg.GamePattern)  every $($cfg.PollSeconds)s"
     Write-Log "delay     : $($cfg.LaunchDelaySeconds)s after the game is spotted"
@@ -1427,11 +1474,7 @@ while ($true) {
         if ($now -contains $version) { continue }
         Write-Log "$version exited"
         if (-not $cfg.Versions[$version].QuitWithWow) { continue }
-        $keep = @{}
-        foreach ($other in ($now | Sort-Object -Unique)) {
-            foreach ($app in (Get-VersionCompanions $other)) { $keep[$app.Key] = $true }
-        }
-        $close = @(Get-VersionCompanions $version | Where-Object { -not $keep.ContainsKey($_.Key) })
+        $close = @(Get-CompanionsToClose $version @($now | Sort-Object -Unique))
         Stop-Companions -GraceSeconds $cfg.QuitGraceSeconds -Apps $close
     }
 

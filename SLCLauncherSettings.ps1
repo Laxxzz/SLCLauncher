@@ -116,7 +116,7 @@ $gameVersions = @(
 
 # What each version's tab holds. Saved under Versions in config.json; the
 # rest of config.json is shared.
-$versionKeys = @($builtIns | ForEach-Object { $_.Key }) + 'QuitWithWow', 'CustomApps', 'TrayApps'
+$versionKeys = @($builtIns | ForEach-Object { $_.Key }) + 'QuitWithWow', 'CustomApps', 'TrayApps', 'KeepOpenApps'
 
 function Find-InstalledVersions {
     # The versions installed on this PC: a version's folder with a game in it,
@@ -208,7 +208,7 @@ function S { param([double]$Px) [int][math]::Round($Px * $scale) }
 $pad      = S 18                  # window edge -> content
 $cardPad  = S 14                  # card edge -> its contents
 # The width every card shares: 418, unless something that cannot wrap needs
-# more -- the app list with its Tray column, a checkbox's text, the header's
+# more -- the app list with its Keep open and Tray columns, a checkbox's text, the header's
 # subtitle beside the version, the footer's status beside its buttons.
 $fontColHead = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25)
 $measureCheck = {
@@ -225,6 +225,8 @@ $measureText = {
 $checkBoxW = S 17                 # a checkbox's box alone, with no text
 $trayColW  = [math]::Max((& $measureText 'Tray' $fontColHead), $checkBoxW) + (S 4)
 $trayX     = (S 359) - [int]($trayColW / 2)   # the Tray column, centred 359 in from the card's edge
+$keepColW  = [math]::Max((& $measureText 'Keep open' $fontColHead), $checkBoxW) + (S 4)
+$keepX     = $trayX - $keepColW               # the Keep open column, just left of Tray's
 # The apps sit a little in from the card's edge, so the Apps heading can be
 # centred over their boxes without running off the card.
 $appsIndent = [math]::Max(0, [int](((& $measureText 'Apps' $fontColHead) - $checkBoxW) / 2) + 1)
@@ -327,19 +329,37 @@ function New-Check {
     return $c
 }
 
-function New-TrayCheck {
-    # The Tray box beside an app, under the Tray heading: start it with its
-    # window closed to the tray. No text of its own. Greyed out while the app
-    # itself is unticked, since it would not start.
-    param($AppBox, [bool]$Checked, [string]$AppName)
+function New-OptionCheck {
+    # A box beside an app, under the Keep open or Tray heading. No text of its
+    # own. Greyed out while the app itself is unticked, since it would not
+    # start. The app's box holds its option boxes, to grey them.
+    param($AppBox, [bool]$Checked, [string]$Tip)
     $t = New-Check '' $Checked
     $t.AutoSize = $false
     $t.Size     = New-Object System.Drawing.Size($checkBoxW, (S 26))
     $t.Enabled  = $AppBox.Checked
-    $tips.SetToolTip($t, "Start $AppName with its window closed to the system tray")
-    $AppBox.Tag  = $t
-    $AppBox.Add_CheckedChanged({ param($sender) $sender.Tag.Enabled = $sender.Checked })
+    $tips.SetToolTip($t, $Tip)
+    if (-not $AppBox.Tag) {
+        $AppBox.Tag = New-Object System.Collections.ArrayList
+        $AppBox.Add_CheckedChanged({
+            param($sender)
+            foreach ($o in $sender.Tag) { $o.Enabled = $sender.Checked }
+        })
+    }
+    $null = $AppBox.Tag.Add($t)
     return $t
+}
+
+function New-KeepCheck {
+    # Leave the app running when the game closes.
+    param($AppBox, [bool]$Checked, [string]$AppName)
+    New-OptionCheck $AppBox $Checked "Keep $AppName open when the game closes"
+}
+
+function New-TrayCheck {
+    # Start the app with its window closed to the tray.
+    param($AppBox, [bool]$Checked, [string]$AppName)
+    New-OptionCheck $AppBox $Checked "Start $AppName with its window closed to the system tray"
 }
 
 function New-Hint {
@@ -482,9 +502,10 @@ function Get-ShortPath {
 }
 
 function Add-CustomRow {
-    # One program of a version's own: its tick box and Tray box, lined up with
-    # the apps above, a button to drop it, and its path on a line beneath.
-    param($State, [string]$Name, [string]$Path, [bool]$Enabled, [bool]$InTray)
+    # One program of a version's own: its tick box, Keep open box and Tray box,
+    # lined up with the apps above, a button to drop it, and its path on a line
+    # beneath.
+    param($State, [string]$Name, [string]$Path, [bool]$Enabled, [bool]$InTray, [bool]$KeepOpen)
 
     $row = New-Object System.Windows.Forms.Panel
     $row.Size      = New-Object System.Drawing.Size($innerW, $customRowH)
@@ -493,9 +514,9 @@ function Add-CustomRow {
 
     $box = New-Check $Name $Enabled
     $box.AutoSize = $false
-    # A little short of the Tray column, so a long name, cut off with "...",
+    # A little short of the Keep open column, so a long name, cut off with "...",
     # stops clear of the box.
-    $box.Size     = New-Object System.Drawing.Size(($trayX - $appsIndent - (S 10)), (S 26))
+    $box.Size     = New-Object System.Drawing.Size(($keepX - $appsIndent - (S 10)), (S 26))
     $box.Location = New-Object System.Drawing.Point($appsIndent, 0)
     $tips.SetToolTip($box, $Name)
     $row.Controls.Add($box)
@@ -503,13 +524,16 @@ function Add-CustomRow {
     # The Tray box on the name's line, in the Tray column, and the remove
     # button centred beneath it on the path's line.
     $trayCentre = $trayX + [int]($trayColW / 2)
+    $keep = New-KeepCheck $box $KeepOpen $Name
+    $keep.Location = New-Object System.Drawing.Point(($keepX + [int](($keepColW - $checkBoxW) / 2)), 0)
+    $row.Controls.Add($keep)
     $tray = New-TrayCheck $box $InTray $Name
     $tray.Location = New-Object System.Drawing.Point(($trayCentre - [int]($checkBoxW / 2)), 0)
     $row.Controls.Add($tray)
 
     # Under the name, a little below it, where the name's text starts.
     $pathX = $appsIndent + (S 25)
-    $pathW = $trayX - $pathX - (S 8)
+    $pathW = $keepX - $pathX - (S 8)
     $pathLabel = New-Object System.Windows.Forms.Label
     $pathLabel.UseCompatibleTextRendering = $false   # as New-Label, and as Get-ShortPath measures
     $pathLabel.Text      = Get-ShortPath $Path $fontSmall $pathW
@@ -536,7 +560,7 @@ function Add-CustomRow {
 
     # The entry rides on the button rather than in a closure: a closure would
     # cut the handler off from the functions it calls.
-    $entry = @{ Name = $Name; Path = $Path; Box = $box; Tray = $tray; Row = $row; State = $State }
+    $entry = @{ Name = $Name; Path = $Path; Box = $box; Keep = $keep; Tray = $tray; Row = $row; State = $State }
     $remove.Tag = $entry
     $remove.Add_Click({
         param($sender)
@@ -558,25 +582,25 @@ function New-VersionPanel {
     $panel = New-Stack
     $panel.Visible = $false
     $versionsHost.Controls.Add($panel)
-    $state = @{ Key = $Version; Panel = $panel; AppBoxes = @{}; TrayBoxes = @{}
+    $state = @{ Key = $Version; Panel = $panel; AppBoxes = @{}; KeepBoxes = @{}; TrayBoxes = @{}
                 CustomRows = (New-Object System.Collections.ArrayList) }
 
     # --------------------------------------------------- the built-in apps --
     $apps = Add-Section 'Start with World of Warcraft' $panel
 
-    # One column of apps, each with its Tray box beside it, under an Apps and
-    # a Tray heading. The headings stay put; the apps scroll beneath them,
+    # One column of apps, each with its Keep open and Tray boxes beside it,
+    # under Apps, Keep open and Tray headings. The headings stay put; the apps scroll beneath them,
     # $visibleRows at a time, with SLC's scrollbar.
     $newColumns = {
         param([int]$Rows)
         $g = New-Object System.Windows.Forms.TableLayoutPanel
-        $g.ColumnCount  = 2
+        $g.ColumnCount  = 3
         $g.RowCount     = $Rows
         $g.AutoSize     = $true
         $g.AutoSizeMode = 'GrowAndShrink'
         $g.BackColor    = [System.Drawing.Color]::Transparent
         $g.Margin       = New-Object System.Windows.Forms.Padding(0)
-        foreach ($w in @($trayX, $trayColW)) {
+        foreach ($w in @($keepX, $keepColW, $trayColW)) {
             $null = $g.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $w)))
         }
         $g
@@ -604,14 +628,22 @@ function New-VersionPanel {
     $appsHead.Margin    = New-Object System.Windows.Forms.Padding(
         [math]::Max(0, $appsIndent + [int](($checkBoxW - $headW) / 2)), 0, 0, ($headH + (S 4)))
     $grid.Controls.Add($appsHead, 0, 0)
+    $keepHead = New-Label 'Keep open' $fontColHead $P::TextMuted
+    $keepHead.AutoSize  = $false
+    $keepHead.Size      = New-Object System.Drawing.Size($keepColW, $headH)
+    $keepHead.TextAlign = 'TopCenter'
+    $keepHead.Margin    = New-Object System.Windows.Forms.Padding(0, 0, 0, ($headH + (S 4)))
+    $tips.SetToolTip($keepHead, "Left running when $Version closes")
+    $grid.Controls.Add($keepHead, 1, 0)
     $trayHead = New-Label 'Tray' $fontColHead $P::TextMuted
     $trayHead.AutoSize  = $false
     $trayHead.Size      = New-Object System.Drawing.Size($trayColW, $headH)
     $trayHead.TextAlign = 'TopCenter'
     $trayHead.Margin    = New-Object System.Windows.Forms.Padding(0, 0, 0, ($headH + (S 4)))
-    $grid.Controls.Add($trayHead, 1, 0)
+    $grid.Controls.Add($trayHead, 2, 0)
 
     $trayApps = @(Get-VersionSetting $Version 'TrayApps' @())
+    $keepApps = @(Get-VersionSetting $Version 'KeepOpenApps' @())
     for ($i = 0; $i -lt $builtIns.Count; $i++) {
         $b = $builtIns[$i]
         # Defaults as the watcher's: Retail starts everything, a version new
@@ -621,9 +653,13 @@ function New-VersionPanel {
         $box.Anchor = 'Left'                 # centred on its row's height
         $list.Controls.Add($box, 0, $i)
         $state.AppBoxes[$b.Key] = $box
+        $keep = New-KeepCheck $box ($keepApps -contains $b.Key) $b.Label
+        $keep.Anchor = 'None'                # centred in its column, under the heading
+        $list.Controls.Add($keep, 1, $i)
+        $state.KeepBoxes[$b.Key] = $keep
         $tray = New-TrayCheck $box ($trayApps -contains $b.Key) $b.Label
         $tray.Anchor = 'None'                # centred in its column, under the heading
-        $list.Controls.Add($tray, 1, $i)
+        $list.Controls.Add($tray, 2, $i)
         $state.TrayBoxes[$b.Key] = $tray
     }
     # Its size settled before it goes in, so the scrollbar knows the range.
@@ -631,6 +667,7 @@ function New-VersionPanel {
     $list.Size = $list.GetPreferredSize([System.Drawing.Size]::Empty)
     $scroller.SetContent($list)
     $apps.Controls.Add((New-Hint ("Started when $Version starts. Anything ticked that is not installed is skipped. " +
+        'Keep open leaves an app running when the game closes. ' +
         'Tray closes the app''s window as soon as it opens, so it waits in the tray instead of covering ' +
         'your screen; an app with no tray icon is started again and left open.')))
 
@@ -654,7 +691,7 @@ function New-VersionPanel {
         $name = "$($a.Name)".Trim()
         if (-not $name) { $name = [System.IO.Path]::GetFileNameWithoutExtension($path) }
         $enabled = ($null -eq $a.Enabled) -or (ConvertTo-Bool $a.Enabled)
-        $null = Add-CustomRow $state $name $path $enabled (ConvertTo-Bool $a.InTray)
+        $null = Add-CustomRow $state $name $path $enabled (ConvertTo-Bool $a.InTray) (ConvertTo-Bool $a.KeepOpen)
     }
 
     $addButton = New-Object SLCLauncher.Theme.ThemedButton
@@ -690,7 +727,7 @@ function New-VersionPanel {
         try { $name = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileDescription } catch { }
         if (-not "$name".Trim()) { $name = [System.IO.Path]::GetFileNameWithoutExtension($path) }
 
-        $null = Add-CustomRow $s "$name".Trim() $path $true $false
+        $null = Add-CustomRow $s "$name".Trim() $path $true $false $false
     })
 
     # ------------------------------------------------------ close with WoW --
@@ -700,7 +737,8 @@ function New-VersionPanel {
     $closing.Controls.Add($state.QuitBox)
     $closing.Controls.Add((New-Hint ('Each app is asked to close first. Anything still running a few seconds ' +
         'later - an app that hides in the tray instead - is stopped. Apps another version still running ' +
-        'uses are left open, and programs of your own are closed only if SLCLauncher started them.')))
+        'uses are left open, as are those ticked Keep open above, and programs of your own are closed only if ' +
+        'SLCLauncher started them.')))
 
     $null = $versionStates.Add($state)
 }
@@ -827,6 +865,7 @@ $saveButton.Add_Click({
         $v = [ordered]@{}
         foreach ($b in $builtIns) { $v[$b.Key] = $s.AppBoxes[$b.Key].Checked }
         $v.TrayApps = @($builtIns | Where-Object { $s.TrayBoxes[$_.Key].Checked } | ForEach-Object { $_.Key })
+        $v.KeepOpenApps = @($builtIns | Where-Object { $s.KeepBoxes[$_.Key].Checked } | ForEach-Object { $_.Key })
         $v.QuitWithWow = $s.QuitBox.Checked
         $custom = @()
         foreach ($entry in $s.CustomRows) {
@@ -835,6 +874,7 @@ $saveButton.Add_Click({
                 Path    = $entry.Path
                 Enabled = $entry.Box.Checked
                 InTray  = $entry.Tray.Checked
+                KeepOpen = $entry.Keep.Checked
             }
         }
         $v.CustomApps = $custom

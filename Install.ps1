@@ -293,7 +293,7 @@ foreach ($version in $reports.Keys) {
         $line = ($chosen[0..($chosen.Count - 2)] -join ', ') + " and $($chosen[-1]), if installed"
     }
     Write-Host "  $version starts -> $line"
-    if (Test-On $v.QuitWithWow $false) { Write-Host "  $version closes -> all of them when it closes" }
+    if (Test-On $v.QuitWithWow $false) { Write-Host "  $version closes -> the apps, except any ticked Keep open" }
 }
 
 # -------------------------------------------------------- register the task --

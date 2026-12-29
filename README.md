@@ -113,6 +113,9 @@ just as clicking **X** would. Anything still running after `QuitGraceSeconds`
 (default 5) is stopped outright, because some apps treat **X** as "hide to tray".
 Your own programs are closed only if SLCLauncher started them for that game.
 
+Tick **Keep open** beside an app, or beside a program of your own, to leave it
+running when the game closes. Each version has its own choice.
+
 Set `QuitGraceSeconds` to `0` to only ever ask. A forced stop can interrupt an
 addon manager halfway through an update.
 
@@ -156,7 +159,8 @@ it within a second of a save. Keys the settings window doesn't show are kept.
 | `Versions` | defaults | One object per version (`Retail`, `Forever`, `MoP`, `Anniversary`) holding the keys below. |
 | ↳ `LaunchArchon` … `LaunchTSM` | `true` for Retail, else `false` | Start that app with this version. |
 | ↳ `TrayApps` | none | Launch keys (`LaunchWowUp`, …) of the apps this version starts in the tray. |
-| ↳ `CustomApps` | none | Your own programs: `Name`, `Path`, `Enabled`, `InTray`. |
+| ↳ `KeepOpenApps` | none | Launch keys of the apps `QuitWithWow` leaves running. |
+| ↳ `CustomApps` | none | Your own programs: `Name`, `Path`, `Enabled`, `InTray`, `KeepOpen`. |
 | ↳ `QuitWithWow` | `false` | Close the apps when this version exits. |
 | `ArchonExe` … `TSMExe` | auto | Full path, only if auto-detection misses the app. |
 | `GamePattern` | `^Wow(Classic\|T\|B)?$` | Regex for the game's process name. |

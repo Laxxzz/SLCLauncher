@@ -19,6 +19,7 @@
       "LaunchTSM":            true,
       "QuitWithWow":          false,
       "TrayApps":             ["LaunchWowUp", "LaunchRaiderIO"],
+      "KeepOpenApps":         [],
       "CustomApps":           []
     },
     "Anniversary": {
