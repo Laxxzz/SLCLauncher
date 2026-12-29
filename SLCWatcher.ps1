@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     The SLCLauncher watcher: starts your World of Warcraft tools -- Archon,
     WowUp, CurseForge, Raider.IO, WowUtils Bridge, wowaudit, the Guilds of WoW
