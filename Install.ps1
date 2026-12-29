@@ -206,7 +206,7 @@ function Read-JsonFile {
     param([string]$Path)
     if (-not (Test-Path $Path)) { return $null }
     try {
-        return (Get-Content $Path -Raw | ConvertFrom-Json)
+        return (Get-Content $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
     } catch {
         Write-Host "  ignoring unreadable $Path" -ForegroundColor Yellow
         return $null
