@@ -128,6 +128,11 @@ has its own choice. Apps that were already open are left alone. An app with
 no tray icon quits when closed; it is started again, left open, and not
 closed again until the watcher restarts.
 
+CurseForge is started with its own `--minimized` switch instead, so no window
+appears. Set its **When I close CurseForge** to **Hide CurseForge**, not
+**Exit CurseForge**, so that closing it later leaves it in the tray. Guilds of
+WoW shows its window again once it has loaded, so it is closed a second time.
+
 Archon's window is hidden rather than closed, since only its own **X** sends
 it to the tray. Fixed-size splash, login and update windows are left alone:
 closing Raider.IO's would shut it down, and it starts in its own tray anyway

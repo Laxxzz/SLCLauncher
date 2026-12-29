@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     The SLCLauncher watcher: starts your World of Warcraft tools -- Archon,
     WowUp, CurseForge, Raider.IO, WowUtils Bridge, wowaudit, the Guilds of WoW
@@ -375,7 +375,9 @@ function New-Companion {
         [string[]] $Fallbacks,
         [string]   $Configured,
         [bool]     $Custom,
-        [switch]   $TrayHide
+        [switch]   $TrayHide,
+        [switch]   $TrayReshows,
+        [string]   $TrayArgs
     )
     @{
         Name            = $Name
@@ -387,6 +389,8 @@ function New-Companion {
         Configured      = $Configured
         Custom          = $Custom
         TrayHide        = [bool]$TrayHide   # hide its window for the tray rather than close it
+        TrayReshows     = [bool]$TrayReshows    # shows its window again while loading, so close it again
+        TrayArgs        = $TrayArgs         # the app's own start-hidden switch, used instead of closing
         Exe             = $null
         Pattern         = $null
         LaunchVia       = $null   # shell:AppsFolder\... for a Store app, else the Exe itself
@@ -600,6 +604,7 @@ function New-CompanionSet {
             -ExeNames @('CurseForge.exe') `
             -RegistryPattern '^CurseForge' `
             -ProcessPrefix 'CurseForge' `
+            -TrayArgs '--minimized' `
             -Configured $Config.CurseForgeExe `
             -Fallbacks @(
                 (Join-Path $env:LOCALAPPDATA        'Programs\CurseForge Windows\CurseForge.exe'),
@@ -663,6 +668,7 @@ function New-CompanionSet {
             -Name 'Guilds of WoW' `
             -StorePackage '37605Nhea.GoWSyncApp' `
             -RegistryPattern '^(GoW Sync|Guilds of WoW)' `
+            -TrayReshows `
             -Configured $Config.GuildsOfWowExe
     }
 
@@ -801,6 +807,14 @@ function Test-NameMatch {
 # instead (TrayHide), which is where its X puts it, and its tray icon shows it
 # again.
 #
+# CurseForge drops a close that arrives before its interface has loaded, so it
+# is started with its own --minimized switch (TrayArgs) and no window is
+# closed at all.
+#
+# Guilds of WoW shows its window early (it restores a maximized size first) and
+# again once it has loaded, so a window that comes back is closed again
+# (TrayReshows), a few times at most.
+#
 # Only resizable windows are touched. A fixed-size one is a splash, login or
 # update screen -- Raider.IO's, say, which shuts the app down when closed,
 # while the app itself starts in its own tray anyway.
@@ -813,6 +827,7 @@ $script:NoTray           = @{}
 $script:TrayNative       = $null    # $null not tried yet, $false unavailable
 $script:TrayWatchSeconds = 45
 $script:TrayQuietSeconds = 5
+$script:TrayReshowSeconds = 15      # TrayReshows: the second showing comes once it has loaded
 
 function Initialize-TrayNative {
     if ($null -ne $script:TrayNative) { return $script:TrayNative }
@@ -887,6 +902,7 @@ function Add-TrayWatch {
         Deadline  = $now.AddSeconds($script:TrayWatchSeconds)
         QuietAt   = $null      # set by the first close
         Closed    = @{}
+        ClosedAt  = @{}
         GoneSince = $null
     })
 }
@@ -925,12 +941,18 @@ function Invoke-TrayTick {
                     [SLCLauncher.TrayWindows]::Hide($h)
                     if ($n -eq 0) { Write-Log "$($app.Name): hid its window in the tray" }
                 } else {
-                    if ($w.Closed.ContainsKey($h)) { continue }
-                    $w.Closed[$h] = 1
+                    $n = [int]$w.Closed[$h]
+                    $most = if ($app.TrayReshows) { 3 } else { 1 }
+                    if ($n -ge $most) { continue }
+                    # Give the last close a second to take effect.
+                    if ($n -gt 0 -and ($now - $w.ClosedAt[$h]).TotalSeconds -lt 1) { continue }
+                    $w.Closed[$h] = $n + 1
+                    $w.ClosedAt[$h] = $now
                     [SLCLauncher.TrayWindows]::Close($h)
-                    Write-Log "$($app.Name): closed its window to the tray"
+                    if ($n -eq 0) { Write-Log "$($app.Name): closed its window to the tray" }
                 }
-                $w.QuietAt = $now.AddSeconds($script:TrayQuietSeconds)
+                $quiet = if ($app.TrayReshows) { $script:TrayReshowSeconds } else { $script:TrayQuietSeconds }
+                $w.QuietAt = $now.AddSeconds($quiet)
             }
         }
 
@@ -959,6 +981,7 @@ function Start-Companion {
         }
     }
 
+    $tray = $InTray -and -not $LeaveOpen -and -not $script:NoTray[$App.Key]
     try {
         if ($App.LaunchVia) {
             # A Store app: the shell starts it with the identity it needs.
@@ -966,11 +989,13 @@ function Start-Companion {
         } else {
             # Started from its own folder, as a shortcut would: a program of your
             # own may look for files beside itself relative to where it is run.
-            Start-Process -FilePath $App.Exe -WorkingDirectory (Split-Path $App.Exe -Parent)
+            $launch = @{ FilePath = $App.Exe; WorkingDirectory = (Split-Path $App.Exe -Parent) }
+            if ($tray -and $App.TrayArgs) { $launch.ArgumentList = $App.TrayArgs }
+            Start-Process @launch
         }
         $App.LaunchedByUs = $true
         Write-Log "launched $($App.Exe)"
-        if ($InTray -and -not $LeaveOpen -and -not $script:NoTray[$App.Key]) {
+        if ($tray -and -not $App.TrayArgs) {
             Add-TrayWatch $App
         }
     } catch {
