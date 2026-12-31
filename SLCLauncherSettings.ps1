@@ -489,6 +489,9 @@ function Update-Empty {
     # height every tab shares.
     param($State)
     $State.Empty.Visible = $State.CustomRows.Count -eq 0
+    # As tall as what is in it, up to two programs; any more scroll.
+    $State.Frame.Height = if ($State.CustomRows.Count -eq 0) { $State.Empty.Height }
+                          else { [math]::Min(2, $State.CustomRows.Count) * $customRowH }
     Update-VersionsHeight
 }
 
@@ -682,19 +685,18 @@ function New-VersionPanel {
     # -------------------------------------------------- your own programs ---
     $own = Add-Section 'Your own programs' $panel
 
-    # Two programs show at once; the rest scroll, as the apps above do. The
-    # frame keeps that height with fewer, so adding one moves nothing below it.
+    # Two programs show at once; the rest scroll, as the apps above do. With
+    # none, the frame is only as tall as the line saying so (Update-Empty).
     $state.Rows  = New-Stack
     $state.Frame = New-Object SLCLauncher.Theme.ScrollView
-    $state.Frame.Size   = New-Object System.Drawing.Size($innerW, (2 * $customRowH))
+    $state.Frame.Size   = New-Object System.Drawing.Size($innerW, (S 24))
     $state.Frame.Margin = New-Object System.Windows.Forms.Padding(0)
     $state.Frame.Step   = [int]($customRowH / 2)
     $state.Frame.SetContent($state.Rows)
     $own.Controls.Add($state.Frame)
     $state.Empty = New-Label "None yet. Add any program to start it with $Version." $form.Font $P::TextMuted
-    # Fills the frame, so the line sits in the middle of it.
     $state.Empty.AutoSize  = $false
-    $state.Empty.Size      = New-Object System.Drawing.Size($innerW, (2 * $customRowH))
+    $state.Empty.Size      = New-Object System.Drawing.Size($innerW, (S 24))
     $state.Empty.TextAlign = 'MiddleLeft'
     $state.Empty.Margin    = New-Object System.Windows.Forms.Padding(0)
     $state.Rows.Controls.Add($state.Empty)
