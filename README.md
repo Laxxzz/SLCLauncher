@@ -116,6 +116,7 @@ removes it.
 - With **Close them all**, a script is closed only while it is still running,
   along with whatever it started. Anything it left behind after finishing stays,
   and so does a file opened in another program.
+
 ## Closing them with the game
 
 With **Close them all when WoW closes** ticked, each app is first asked to close,
