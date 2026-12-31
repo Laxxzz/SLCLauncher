@@ -512,6 +512,19 @@ function Get-ShortPath {
     return '...\' + $parts[-1]
 }
 
+function Resolve-Shortcut {
+    # A shortcut that only points at a program is stored as the program, which
+    # can then be seen running and be closed. Any other stays a shortcut.
+    param([string]$Path)
+    if ($Path -notmatch '\.lnk$') { return $Path }
+    try {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+        if ($link.TargetPath -match '\.exe$' -and -not $link.Arguments -and
+            (Test-Path -LiteralPath $link.TargetPath)) { return $link.TargetPath }
+    } catch { }
+    return $Path
+}
+
 function Add-CustomRow {
     # One program of a version's own: its tick box, Keep open box and Tray box,
     # lined up with the apps above, a button to drop it, and its path on a line
@@ -541,6 +554,18 @@ function Add-CustomRow {
     $tray = New-TrayCheck $box $InTray $Name
     $tray.Location = New-Object System.Drawing.Point(($trayCentre - [int]($checkBoxW / 2)), 0)
     $row.Controls.Add($tray)
+
+    # As the watcher treats it. Only a program can go to the tray, so anything
+    # else starts minimised instead. A file that is not a script either is
+    # opened by another program, which is never closed: Keep open is not a choice.
+    if ($Path -notmatch '\.(exe|com)$') {
+        $tips.SetToolTip($tray, "Start $Name minimised")
+        if ($Path -notmatch '\.(vbs|vbe|js|jse|wsf|ps1|bat|cmd)$') {
+            $box.Tag.Remove($keep)
+            $keep.Checked = $true
+            $keep.Enabled = $false
+        }
+    }
 
     # Under the name, a little below it, where the name's text starts.
     $pathX = $appsIndent + (S 25)
@@ -694,7 +719,7 @@ function New-VersionPanel {
     $state.Frame.Step   = [int]($customRowH / 2)
     $state.Frame.SetContent($state.Rows)
     $own.Controls.Add($state.Frame)
-    $state.Empty = New-Label "None yet. Add any program to start it with $Version." $form.Font $P::TextMuted
+    $state.Empty = New-Label "None yet. Add any program or script to start it with $Version." $form.Font $P::TextMuted
     $state.Empty.AutoSize  = $false
     $state.Empty.Size      = New-Object System.Drawing.Size($innerW, (S 24))
     $state.Empty.TextAlign = 'MiddleLeft'
@@ -717,17 +742,20 @@ function New-VersionPanel {
     $own.Controls.Add($addButton)
 
     $own.Controls.Add((New-Hint ('Ticked programs start with WoW unless they are already running. ' +
-        'Pick the program itself, not a launcher or updater that starts it.')))
+        'Pick the program itself, not a launcher or updater that starts it. Scripts and other files ' +
+        'work too.')))
 
     $addButton.Add_Click({
         param($sender)
         $s = $sender.Tag
         $dialog = New-Object System.Windows.Forms.OpenFileDialog
-        $dialog.Title  = "Choose a program to start with $($s.Key)"
-        $dialog.Filter = 'Programs (*.exe)|*.exe'
+        $dialog.Title  = "Choose a program or file to start with $($s.Key)"
+        $dialog.Filter = 'All files (*.*)|*.*'
+        # A shortcut is taken as it is, so that one with arguments keeps them.
+        $dialog.DereferenceLinks = $false
         $dialog.InitialDirectory = $env:ProgramFiles
         if ($dialog.ShowDialog($form) -ne 'OK') { return }
-        $path = $dialog.FileName
+        $path = Resolve-Shortcut $dialog.FileName
 
         foreach ($existing in $s.CustomRows) {
             if ($existing.Path -eq $path) {
@@ -755,7 +783,7 @@ function New-VersionPanel {
     $closing.Controls.Add($state.QuitBox)
     $closing.Controls.Add((New-Hint ('Each app is asked to close first. Anything still running a few seconds ' +
         'later - an app that hides in the tray instead - is stopped. Apps another version still running ' +
-        'uses are left open, as are those ticked Keep open above, and programs of your own are closed only if ' +
+        'uses are left open, as are those ticked Keep open above, and programs and scripts of your own are closed only if ' +
         'SLCLauncher started them.')))
 
     $null = $versionStates.Add($state)

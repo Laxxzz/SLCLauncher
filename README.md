@@ -17,7 +17,7 @@ rest. Part of the SLC family of WoW tools, alongside the SimpleLootCouncil addon
 
 - **Starts only what you pick.** Apps that aren't installed are skipped, and
   apps already open are left alone.
-- **Your own programs too.** Add any `.exe`.
+- **Your own programs too.** Add any program, script or other file.
 - **Optionally closes them with the game.** That includes apps that hide in the tray.
 - **No tray icon, no window, tiny footprint.** One PowerShell process polling
   once a second, about 0.03% CPU.
@@ -98,14 +98,24 @@ you'll need a `/reload` to see the changes.
 
 ## Your own programs
 
-**Add program...** adds any `.exe`. The tick box turns it on and off, and **×**
+**Add program...** adds any file. The tick box turns it on and off, and **×**
 removes it.
 
-- It isn't searched for. If the program moves, add it again.
-- "Already running" means any process with the same file name. Pick the program
-  itself, not a launcher that starts it, or it will be started again at every
-  launch. Discord is the usual case: leave it running from boot instead.
-
+- A program (`.exe`) is run as it is. Scripts are run rather than opened in an
+  editor: `.ps1` with PowerShell (whatever the execution policy), `.bat` and
+  `.cmd` with cmd, `.vbs`, `.js` and `.wsf` with Windows Script Host, each from
+  its own folder. Any other file is opened as a double-click would.
+- It isn't searched for. If the file moves, add it again.
+- "Already running" means, for a program, any process with the same file name.
+  Pick the program itself, not a launcher that starts it, or it will be started
+  again at every launch. Discord is the usual case: leave it running from boot
+  instead. A script is running while its host has that script's full path on its
+  command line. Other files are opened again at each launch, unless the program
+  started for them is still up.
+- **Tray** starts a script or other file minimised: it has no tray icon.
+- With **Close them all**, a script is closed only while it is still running,
+  along with whatever it started. Anything it left behind after finishing stays,
+  and so does a file opened in another program.
 ## Closing them with the game
 
 With **Close them all when WoW closes** ticked, each app is first asked to close,

@@ -13,8 +13,8 @@
     for the WoW process and starts the chosen apps when it appears.
 
     Each is launched only if it is chosen, installed and not already running;
-    one that is not installed is simply skipped. Any other program can be added
-    by path, through the settings app or the CustomApps key.
+    one that is not installed is simply skipped. Any other program, script or
+    file can be added by path, through the settings app or the CustomApps key.
 
     Each version of the game -- Retail, Forever, MoP Classic, Anniversary --
     has its own choice of apps and programs and its own quit setting, under
@@ -395,6 +395,8 @@ function New-Companion {
         Pattern         = $null
         LaunchVia       = $null   # shell:AppsFolder\... for a Store app, else the Exe itself
         LaunchedByUs    = $false
+        ByPath          = $false   # a file of your own that is not a program: see Get-ScriptHost
+        Process         = $null    # what was started for it, when Windows says
     }
 }
 
@@ -511,7 +513,7 @@ function Resolve-CompanionExe {
     # Only the Store search sets this, and only when it is the one that finds it.
     $App.LaunchVia = $null
 
-    if ($App.Configured -and (Test-Path $App.Configured)) { return $App.Configured }
+    if ($App.Configured -and (Test-Path -LiteralPath $App.Configured)) { return $App.Configured }
 
     # A program you added yourself is known only by the path you gave. The
     # searches below need a name to look for, and an empty pattern would match
@@ -544,8 +546,11 @@ function Get-ExeNamePattern {
 
 function Set-CompanionExe {
     param([hashtable]$App, [string]$Path)
-    $App.Exe     = $Path
-    $App.Pattern = Get-ExeNamePattern $Path
+    $App.Exe    = $Path
+    $App.ByPath = [bool]($App.Custom -and [System.IO.Path]::GetExtension($Path) -notin '.exe', '.com')
+    # No process is named by a whole path, so a file that is not a program is
+    # never taken for running by name, while still being told from another.
+    $App.Pattern = if ($App.ByPath) { '^' + [regex]::Escape($Path) + '$' } else { Get-ExeNamePattern $Path }
 }
 
 function New-CompanionSet {
@@ -765,15 +770,6 @@ function Get-RunningGames {
     return $games
 }
 
-function Test-ProcessRunning {
-    param([string]$Pattern)
-    $procs = Get-Process -ErrorAction SilentlyContinue
-    foreach ($p in $procs) {
-        if ($p.ProcessName -match $Pattern) { return $true }
-    }
-    return $false
-}
-
 function Get-ProcessNameSnapshot {
     # One enumeration answers "is it running?" for every companion at once,
     # rather than walking the whole process table once per app.
@@ -788,6 +784,147 @@ function Test-NameMatch {
         if ($n -match $Pattern) { return $true }
     }
     return $false
+}
+
+# ------------------------------------------------- scripts and other files --
+# A program of your own can be any file. An .exe (or .com) is known by its
+# process name, as the built-in apps are. Anything else runs in a program shared
+# with everything of its kind -- wscript, cmd, powershell, whatever opens the
+# file -- so that program's name says nothing: it is known only by its own path
+# on a script host's command line, or as the process this watcher started.
+
+function Get-ScriptHost {
+    # The programs that run a script of this kind, the one that starts it first.
+    # Nothing for any other file.
+    param([string]$Path)
+    switch -Regex ([System.IO.Path]::GetExtension($Path)) {
+        '^\.(vbs|vbe|js|jse|wsf)$' { 'wscript.exe', 'cscript.exe' }
+        '^\.ps1$'                  { 'powershell.exe', 'pwsh.exe' }
+        '^\.(bat|cmd)$'            { 'cmd.exe' }
+    }
+}
+
+function Test-CanOpen {
+    # Whether Windows has a program for this kind of file. Asked first, because
+    # opening one that has none puts up "How do you want to open this file?" and
+    # holds the watcher there until it is answered.
+    param([string]$Path)
+
+    $kind = [System.IO.Path]::GetExtension($Path)
+    # Windows opens these itself and lists no program for them.
+    if ($kind -in '.lnk', '.exe', '.com') { return $true }
+    if (-not $kind) { return $false }
+    try {
+        if (-not ('SLCLauncher.Assoc' -as [type])) {
+            Add-Type -Namespace SLCLauncher -Name Assoc -MemberDefinition (
+                '[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int ' +
+                'AssocQueryString(uint flags, int what, string kind, string verb, ' +
+                'System.Text.StringBuilder result, ref uint length);')
+        }
+        # The command, the handler of a Store app, or a Store app's id: any of
+        # them means something opens it. 0x400 leaves out the "unknown" fallback.
+        foreach ($what in 1, 18, 21) {
+            $text = New-Object System.Text.StringBuilder 1024
+            [uint32]$length = 1024
+            if ([SLCLauncher.Assoc]::AssocQueryString(0x400, $what, $kind, [NullString]::Value, $text, [ref]$length) -eq 0) {
+                return $true
+            }
+        }
+        return $false
+    } catch {
+        return $true    # cannot ask, so try it
+    }
+}
+
+function Start-OwnFile {
+    # Scripts are handed to their host by name: opening one would show it in an
+    # editor wherever that is what its file type says, as is usual for .ps1.
+    # Anything else is opened as a double-click would. Returns the process, or
+    # nothing where an already running program took the file.
+    param([string]$Path, [switch]$Minimized)
+
+    $system = [Environment]::SystemDirectory
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.WorkingDirectory = [System.IO.Path]::GetDirectoryName($Path)
+    if ($Minimized) { $info.WindowStyle = 'Minimized' }
+    switch (@(Get-ScriptHost $Path)[0]) {
+        'wscript.exe' {
+            $info.FileName  = Join-Path $system 'wscript.exe'
+            $info.Arguments = "`"$Path`""
+        }
+        'powershell.exe' {
+            # Windows runs no scripts at all by default; this one was chosen.
+            $info.FileName = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+            $run = "-File `"$Path`""
+            # Windows PowerShell takes [ ] in the working folder for a wildcard
+            # and starts somewhere else, so say where literally.
+            if ($info.WorkingDirectory -match '[\[\]]') {
+                $folder = $info.WorkingDirectory -replace "'", "''"
+                $script = $Path -replace "'", "''"
+                $run = "-Command `"Set-Location -LiteralPath '$folder'; & '$script'`""
+            }
+            $info.Arguments = "-NoProfile -ExecutionPolicy Bypass $run"
+        }
+        'cmd.exe' {
+            # /s takes off the outer quotes and leaves the path's own, so spaces,
+            # & and brackets in it are safe.
+            $info.FileName  = Join-Path $system 'cmd.exe'
+            $info.Arguments = "/s /c `"`"$Path`"`""
+        }
+        default {
+            if (-not (Test-CanOpen $Path)) {
+                throw "no program is set to open $([System.IO.Path]::GetExtension($Path)) files"
+            }
+            $info.FileName = $Path
+        }
+    }
+    return [System.Diagnostics.Process]::Start($info)
+}
+
+function Test-OwnFileRunning {
+    # A script is running if the copy started here still is, or a script host
+    # has its path on its command line. A document opened by another program
+    # shows neither, unless that program was started for it and is still up.
+    param([hashtable]$App)
+
+    try { if ($App.Process -and -not $App.Process.HasExited) { return $true } } catch { }
+
+    $hosts = @(Get-ScriptHost $App.Exe)
+    if ($hosts.Count -eq 0) { return $false }
+    $filter = ($hosts | ForEach-Object { "Name='$_'" }) -join ' OR '
+    $path   = '(^|[\s"''=])' + [regex]::Escape($App.Exe) + '($|[\s"''])'
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter $filter -ErrorAction SilentlyContinue)) {
+        if ($p.ProcessId -ne $PID -and $p.CommandLine -match $path) { return $true }
+    }
+    return $false
+}
+
+function Test-CompanionRunning {
+    param([hashtable]$App, [string[]]$Names)
+    if ($App.ByPath) { return Test-OwnFileRunning $App }
+    return Test-NameMatch $Names $App.Pattern
+}
+
+function Get-ScriptProcesses {
+    # The script started here and what it is running, for quit-with-wow. Only
+    # while the script itself is still going: once it has ended, what it left
+    # behind is left alone, and so is a document, whose program may well hold
+    # other work.
+    param([hashtable]$App)
+
+    $root = $App.Process
+    if (-not $root -or @(Get-ScriptHost $App.Exe).Count -eq 0) { return }
+    if ($root.HasExited) { return }
+
+    $all  = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $tree = @($all | Where-Object { $_.ProcessId -eq $root.Id })
+    for ($i = 0; $i -lt $tree.Count; $i++) {
+        $parent = $tree[$i]
+        # Ids are reused: a real child is no older than its parent.
+        $tree += @($all | Where-Object {
+            $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate })
+    }
+    foreach ($p in $tree) { Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue }
 }
 
 # ---------------------------------------------------------- start in tray --
@@ -969,7 +1106,7 @@ function Start-Companion {
 
     # An update can relocate the executable long after we resolved it at
     # startup, so re-resolve rather than launching a path that is no longer there.
-    if (-not (Test-Path $App.Exe)) {
+    if (-not (Test-Path -LiteralPath $App.Exe)) {
         Write-Log "$($App.Name) no longer at $($App.Exe) - re-resolving"
         $found = Resolve-CompanionExe $App
         if ($found) {
@@ -986,6 +1123,10 @@ function Start-Companion {
         if ($App.LaunchVia) {
             # A Store app: the shell starts it with the identity it needs.
             Start-Process -FilePath $App.LaunchVia
+        } elseif ($App.ByPath) {
+            # A script or document has no tray, and closing its window would
+            # end it, so "in tray" starts it minimised instead.
+            $App.Process = Start-OwnFile $App.Exe -Minimized:$tray
         } else {
             # Started from its own folder, as a shortcut would: a program of your
             # own may look for files beside itself relative to where it is run.
@@ -995,7 +1136,7 @@ function Start-Companion {
         }
         $App.LaunchedByUs = $true
         Write-Log "launched $($App.Exe)"
-        if ($tray -and -not $App.TrayArgs) {
+        if ($tray -and -not $App.TrayArgs -and -not $App.ByPath) {
             Add-TrayWatch $App
         }
     } catch {
@@ -1017,6 +1158,8 @@ function Stop-Companions {
     # A program of your own is closed only if this watcher started it. It is
     # matched by executable name, and closing every process called, say,
     # "chrome" because WoW exited would take the browser you had open anyway.
+    # A script of your own is closed as the processes it was started as, never
+    # by the name of its host, and any other file is left open.
     #
     # Apps is the share to close: the exited version's, less anything a
     # version still running starts too.
@@ -1027,14 +1170,27 @@ function Stop-Companions {
         if (-not $app.Exe) { continue }
         if ($app.Custom -and -not $app.LaunchedByUs) { continue }
         $app.LaunchedByUs = $false
-        $procs = @(Get-Process -ErrorAction SilentlyContinue |
-                   Where-Object { $_.ProcessName -match $app.Pattern })
+        $procs = @(if ($app.ByPath) { Get-ScriptProcesses $app }
+                   else { Get-Process -ErrorAction SilentlyContinue |
+                          Where-Object { $_.ProcessName -match $app.Pattern } })
         if ($procs.Count -eq 0) { continue }
         foreach ($p in $procs) {
             try { $null = $p.CloseMainWindow() } catch { }
         }
         Write-Log "asked $($app.Name) to close"
-        $asked += $app
+        # A script's processes are listed only now, while it still ties them
+        # together; a program's are looked up by name each time.
+        $asked += @{ App = $app; Procs = $procs }
+    }
+
+    # What is left of one that was asked.
+    function Get-Left($a) {
+        if ($a.App.ByPath) {
+            $a.Procs | Where-Object { Get-Process -Id $_.Id -ErrorAction SilentlyContinue }
+        } else {
+            Get-Process -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProcessName -match $a.App.Pattern }
+        }
     }
 
     if ($asked.Count -eq 0 -or $GraceSeconds -le 0) { return }
@@ -1043,18 +1199,17 @@ function Stop-Companions {
     $deadline = (Get-Date).AddSeconds($GraceSeconds)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 500
-        $stillUp = @($asked | Where-Object { Test-ProcessRunning $_.Pattern })
+        $stillUp = @($asked | Where-Object { @(Get-Left $_).Count -gt 0 })
         if ($stillUp.Count -eq 0) { return }
     }
 
-    foreach ($app in $asked) {
-        $left = @(Get-Process -ErrorAction SilentlyContinue |
-                  Where-Object { $_.ProcessName -match $app.Pattern })
+    foreach ($a in $asked) {
+        $left = @(Get-Left $a)
         if ($left.Count -eq 0) { continue }
         foreach ($p in $left) {
             try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
         }
-        Write-Log "$($app.Name) ignored the close request - stopped it"
+        Write-Log "$($a.App.Name) ignored the close request - stopped it"
     }
 }
 
@@ -1102,8 +1257,8 @@ function Invoke-CompanionLaunch {
             Set-CompanionExe $app $found
             Write-Log "$($app.Name) is now installed at $($app.Exe)"
         }
-        if (Test-NameMatch $names $app.Pattern) { $running += $app.Name }
-        else                                    { $pending += $app }
+        if (Test-CompanionRunning $app $names) { $running += $app.Name }
+        else                                   { $pending += $app }
     }
 
     if ($running.Count -gt 0) {
@@ -1132,7 +1287,7 @@ function Invoke-CompanionLaunch {
     # Raider.IO added by hand as well as ticked, say. Start it once.
     $started = @{}
     foreach ($app in $pending) {
-        if (Test-NameMatch $names $app.Pattern) {
+        if (Test-CompanionRunning $app $names) {
             Write-Log "$($app.Name) started on its own during the delay - skipping"
             continue
         }
@@ -1237,8 +1392,9 @@ function Update-Settings {
     # saving mid-session does not stop quit-with-wow closing them afterwards.
     foreach ($app in $set) {
         foreach ($old in $script:Companions) {
-            if ($old.LaunchedByUs -and $old.Custom -and $app.Custom -and $old.Exe -eq $app.Exe) {
-                $app.LaunchedByUs = $true
+            if ($old.Custom -and $app.Custom -and $old.Exe -eq $app.Exe) {
+                if ($old.LaunchedByUs) { $app.LaunchedByUs = $true }
+                if ($old.Process)      { $app.Process = $old.Process }
             }
         }
     }
