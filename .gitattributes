@@ -1,0 +1,3 @@
+# Repo automation stays out of the release zip (git archive).
+.github export-ignore
+.gitattributes export-ignore

@@ -1,0 +1,39 @@
+name: Discord release post
+
+on:
+  # "released" covers publishing a release or a draft, and promoting a
+  # prerelease to a release. Drafts, prereleases and pushes never fire it.
+  release:
+    types: [released]
+  # By hand: retry, preview or post an earlier release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v2.7.2
+        required: true
+      dry_run:
+        description: Only print the post
+        type: boolean
+        default: true
+
+permissions:
+  # Writing marks the release as posted.
+  contents: write
+
+concurrency:
+  group: discord-release-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Post to Discord
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SLCLAUNCHER_DISCORD_WEBHOOK: ${{ secrets.SLCLAUNCHER_DISCORD_WEBHOOK }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ./.github/scripts/Post-DiscordRelease.ps1 -Tag $env:TAG -Repo $env:GITHUB_REPOSITORY -DryRun:($env:DRY_RUN -eq 'true')
