@@ -330,6 +330,13 @@ namespace SLCLauncher.Theme
 
         public int Step { get; set; }
 
+        // How far down the content is scrolled, in pixels; kept within its ends.
+        public int Position
+        {
+            get { return bar.Value; }
+            set { bar.Value = value; }
+        }
+
         public ScrollView()
         {
             DoubleBuffered = true;

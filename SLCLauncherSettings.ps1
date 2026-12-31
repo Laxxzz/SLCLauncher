@@ -618,7 +618,7 @@ function New-VersionPanel {
     $panel = New-Stack
     $panel.Visible = $false
     $versionsHost.Controls.Add($panel)
-    $state = @{ Key = $Version; Panel = $panel; AppBoxes = @{}; KeepBoxes = @{}; TrayBoxes = @{}
+    $state = @{ Key = $Version; Panel = $panel; ScrollTop = 0; AppBoxes = @{}; KeepBoxes = @{}; TrayBoxes = @{}
                 CustomRows = (New-Object System.Collections.ArrayList) }
 
     # --------------------------------------------------- the built-in apps --
@@ -815,6 +815,11 @@ function Select-Version {
     # until both are done, so no in-between layout ever reaches the screen.
     $frozen = $body.IsHandleCreated
     if ($frozen) { [SLCLauncher.Theme.Native]::Freeze($body) }
+    # Each tab keeps its own place on the page, and starts at the top. The old
+    # one's is noted first: hiding its panel can move the focus, and so the page.
+    foreach ($s in $versionStates) {
+        if ($s.Tab.Selected) { $s.ScrollTop = $bodyScroll.Position }
+    }
     $versionsHost.SuspendLayout()
     foreach ($s in $versionStates) {
         if ($s.Key -eq $Key) { $s.Panel.Visible = $true }
@@ -825,6 +830,9 @@ function Select-Version {
         $s.Tab.Selected = $on
     }
     $versionsHost.ResumeLayout($true)
+    foreach ($s in $versionStates) {
+        if ($s.Key -eq $Key) { $bodyScroll.Position = $s.ScrollTop }
+    }
     if ($frozen) { [SLCLauncher.Theme.Native]::Thaw($body) }
 }
 Update-VersionsHeight
