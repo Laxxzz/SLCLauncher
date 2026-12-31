@@ -207,7 +207,8 @@ function S { param([double]$Px) [int][math]::Round($Px * $scale) }
 
 $pad      = S 18                  # window edge -> content
 $cardPad  = S 14                  # card edge -> its contents
-# The width every card shares: 418, unless something that cannot wrap needs
+# The width every card shares: 640, so the hints wrap to few lines and the
+# window stays short, unless something that cannot wrap needs
 # more -- the app list with its Keep open and Tray columns, a checkbox's text, the header's
 # subtitle beside the version, the footer's status beside its buttons.
 $fontColHead = New-Object System.Drawing.Font('Segoe UI Semibold', 8.25)
@@ -224,9 +225,7 @@ $measureText = {
 }
 $checkBoxW = S 17                 # a checkbox's box alone, with no text
 $trayColW  = [math]::Max((& $measureText 'Tray' $fontColHead), $checkBoxW) + (S 4)
-$trayX     = (S 359) - [int]($trayColW / 2)   # the Tray column, centred 359 in from the card's edge
 $keepColW  = [math]::Max((& $measureText 'Keep open' $fontColHead), $checkBoxW) + (S 4)
-$keepX     = $trayX - $keepColW               # the Keep open column, just left of Tray's
 # The apps sit a little in from the card's edge, so the Apps heading can be
 # centred over their boxes without running off the card.
 $appsIndent = [math]::Max(0, [int](((& $measureText 'Apps' $fontColHead) - $checkBoxW) / 2) + 1)
@@ -235,7 +234,7 @@ $customRowH = S 52                # a program of your own: its name, and its pat
 $appRowH     = S 28               # one app in the scrolling list
 $visibleRows = 4                  # how many of them show at once
 $innerNeed = @(
-    ($trayX + $trayColW),
+    ((S 359) + [int]($trayColW / 2)),
     (& $measureCheck 'Close them all when Anniversary closes'),
     (& $measureCheck 'Check for a new version once a day')
 ) | Measure-Object -Maximum | ForEach-Object { $_.Maximum }
@@ -253,8 +252,12 @@ $statusNeed = @('Changes apply the next time WoW starts.', 'The watcher is not r
                 ForEach-Object { & $measureText $_ $smallFont }) | Measure-Object -Maximum | ForEach-Object { $_.Maximum }
 $footerNeed = $statusNeed + (S 8) + 2 * $buttonNeed + (S 8)
 
-$contentW = [int](@((S 418), ($innerNeed + 2 * $cardPad), $headerNeed, $footerNeed) | Measure-Object -Maximum).Maximum
+$contentW = [int](@((S 640), ($innerNeed + 2 * $cardPad), $headerNeed, $footerNeed) | Measure-Object -Maximum).Maximum
 $innerW   = $contentW - 2 * $cardPad
+# The Tray column, centred 31 in from the card's right edge, and Keep open's
+# just left of it.
+$trayX    = $innerW - (S 31) - [int]($trayColW / 2)
+$keepX    = $trayX - $keepColW
 $top      = S 20                  # room above the title for the window buttons
 
 # The taskbar shows the window's icon, not the file's, so the icon embedded in
@@ -449,9 +452,14 @@ foreach ($c in @($header, $logo, $title, $subtitle, $versionLabel)) {
 }
 
 # -------------------------------------------------------------------- body --
+# The body scrolls between the header and the footer, which stay put. It goes
+# into its frame once everything is in it.
 $body = New-Stack
 $body.Padding = New-Object System.Windows.Forms.Padding($pad, (S 4), $pad, $pad)
-$page.Controls.Add($body)
+$bodyScroll = New-Object SLCLauncher.Theme.ScrollView
+$bodyScroll.Margin = New-Object System.Windows.Forms.Padding(0)
+$bodyScroll.Step   = S 32
+$page.Controls.Add($bodyScroll)
 
 # --------------------------------------------------------- version panels --
 # One panel per installed version, holding the three sections that differ
@@ -674,13 +682,19 @@ function New-VersionPanel {
     # -------------------------------------------------- your own programs ---
     $own = Add-Section 'Your own programs' $panel
 
-    $state.Rows = New-Stack
-    $own.Controls.Add($state.Rows)
+    # Two programs show at once; the rest scroll, as the apps above do. The
+    # frame keeps that height with fewer, so adding one moves nothing below it.
+    $state.Rows  = New-Stack
+    $state.Frame = New-Object SLCLauncher.Theme.ScrollView
+    $state.Frame.Size   = New-Object System.Drawing.Size($innerW, (2 * $customRowH))
+    $state.Frame.Margin = New-Object System.Windows.Forms.Padding(0)
+    $state.Frame.Step   = [int]($customRowH / 2)
+    $state.Frame.SetContent($state.Rows)
+    $own.Controls.Add($state.Frame)
     $state.Empty = New-Label "None yet. Add any program to start it with $Version." $form.Font $P::TextMuted
-    # Exactly one program's row tall, so a tab with none and a tab with one
-    # put everything below at the same height.
+    # Fills the frame, so the line sits in the middle of it.
     $state.Empty.AutoSize  = $false
-    $state.Empty.Size      = New-Object System.Drawing.Size($innerW, $customRowH)
+    $state.Empty.Size      = New-Object System.Drawing.Size($innerW, (2 * $customRowH))
     $state.Empty.TextAlign = 'MiddleLeft'
     $state.Empty.Margin    = New-Object System.Windows.Forms.Padding(0)
     $state.Rows.Controls.Add($state.Empty)
@@ -717,6 +731,7 @@ function New-VersionPanel {
             if ($existing.Path -eq $path) {
                 $existing.Box.Checked = $true
                 $existing.Box.Focus()
+                $s.Frame.ScrollIntoView($existing.Row)
                 return
             }
         }
@@ -727,7 +742,8 @@ function New-VersionPanel {
         try { $name = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileDescription } catch { }
         if (-not "$name".Trim()) { $name = [System.IO.Path]::GetFileNameWithoutExtension($path) }
 
-        $null = Add-CustomRow $s "$name".Trim() $path $true $false $false
+        $entry = Add-CustomRow $s "$name".Trim() $path $true $false $false
+        $s.Frame.ScrollIntoView($entry.Row)
     })
 
     # ------------------------------------------------------ close with WoW --
@@ -790,6 +806,19 @@ $updateBox = New-Check 'Check for a new version once a day' (ConvertTo-Bool (Get
 $updates.Controls.Add($updateBox)
 $updates.Controls.Add((New-Hint ('Asks GitHub for the number of the latest release, and shows a notification ' +
     'when there is a newer one. Nothing about you or your settings is sent.')))
+
+# The frame stops where the Updates heading starts, so that section is wholly
+# below the fold until scrolled to -- and shorter still on a screen with no room
+# for that. The window so never outgrows the screen, or changes size.
+$workArea = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea
+$bodyW    = $contentW + 2 * $pad
+$foldH    = $body.Padding.Top + $versionsHost.MinimumSize.Height + (S 14)   # 14: the heading's top margin
+$roomH    = $workArea.Height - $header.Height - (S 60) - (S 24)             # 60: the footer
+$body.PerformLayout()
+$body.Size = $body.GetPreferredSize([System.Drawing.Size]::Empty)
+# A little narrower than the window, so the scrollbar stands clear of its edge.
+$bodyScroll.Size = New-Object System.Drawing.Size(($bodyW - (S 4)), [math]::Min($foldH, $roomH))
+$bodyScroll.SetContent($body)
 
 # ------------------------------------------------------------------ footer --
 $footer = New-Object SLCLauncher.Theme.FooterBand

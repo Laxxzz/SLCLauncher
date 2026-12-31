@@ -320,7 +320,8 @@ namespace SLCLauncher.Theme
     // A window onto taller content, with SLC's scrollbar beside it (as
     // S.ScrollRegion): the content scrolls, whatever heads it stays outside.
     // The wheel moves two Steps a notch, and tabbing to a control out of view
-    // brings it into view.
+    // brings it into view. One may sit inside another: the wheel goes on to the
+    // outer one once the inner has nowhere left to go.
     public class ScrollView : Panel
     {
         readonly Panel viewport;
@@ -350,13 +351,22 @@ namespace SLCLauncher.Theme
             Reconcile();
         }
 
+        // GotFocus, not Enter: Enter is raised for every panel around a control
+        // too, and bringing those into view jumps about. A press of the mouse
+        // is left alone -- what was pressed is already there to be seen.
         void Watch(Control c)
         {
-            foreach (Control k in c.Controls)
+            c.ControlAdded += delegate(object s, ControlEventArgs e) { Hook(e.Control); };
+            foreach (Control k in c.Controls) Hook(k);
+        }
+
+        void Hook(Control k)
+        {
+            k.GotFocus += delegate(object s, EventArgs e)
             {
-                k.Enter += delegate(object s, EventArgs e) { ScrollIntoView((Control)s); };
-                Watch(k);
-            }
+                if (Control.MouseButtons == MouseButtons.None) ScrollIntoView((Control)s);
+            };
+            Watch(k);
         }
 
         public void ScrollIntoView(Control k)
@@ -386,10 +396,11 @@ namespace SLCLauncher.Theme
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             int step = Step > 0 ? Step : Dpi.Scale(this, 32);
+            bool room = e.Delta > 0 ? bar.Value > 0 : bar.Value < bar.Maximum;
             // A wheel notch is 120; a touchpad sends smaller amounts more often.
-            bar.Value = bar.Value - (int)Math.Round(e.Delta * step * 2 / 120.0);
+            if (room) bar.Value = bar.Value - (int)Math.Round(e.Delta * step * 2 / 120.0);
             var h = e as HandledMouseEventArgs;
-            if (h != null) h.Handled = true;
+            if (h != null) h.Handled = room;
             base.OnMouseWheel(e);
         }
     }
@@ -540,6 +551,15 @@ namespace SLCLauncher.Theme
                 cp.ExStyle   |= WS_EX_COMPOSITED;
                 return cp;
             }
+        }
+
+        // Windows does not paint what lies off the screen. After a drag, all of
+        // the window is painted again, so nothing brought back into view stays
+        // see-through until the mouse passes over it.
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            Invalidate(true);
         }
 
         protected override void OnHandleCreated(EventArgs e)
